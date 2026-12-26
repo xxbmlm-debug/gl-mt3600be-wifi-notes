@@ -1,0 +1,16 @@
+#!/bin/sh
+# Run in a subshell even when fw3 sources this file.
+(
+set -e
+for tool in iptables ip6tables; do
+  for bridge in br-lan br-guest br-iot; do
+    "$tool" -C FORWARD -i "$bridge" ! -o "$bridge" -j DROP 2>/dev/null ||
+      "$tool" -I FORWARD 1 -i "$bridge" ! -o "$bridge" -j DROP
+  done
+done
+for proto in udp tcp; do
+  iptables -t nat -C PREROUTING -i br-lan -p "$proto" --dport 53 -j REDIRECT --to-ports 53 2>/dev/null ||
+    iptables -t nat -I PREROUTING 1 -i br-lan -p "$proto" --dport 53 -j REDIRECT --to-ports 53
+done
+if [ -f /var/run/mtwifi.active ]; then /etc/mtwifi/tproxy.sh start; fi
+)

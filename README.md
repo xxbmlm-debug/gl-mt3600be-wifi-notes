@@ -1,53 +1,99 @@
-# GL-MT3600BE Wi-Fi 与 Mihomo 配置笔记
+# GL-MT3600BE · Mihomo 路由器模板
 
-这份公开笔记记录一台 GL-MT3600BE 的双频无线设置、链式代理、DNS 转发和故障关闭策略。仓库只提供文档。恢复设备需要自行保存加密的离机配置备份，并核实回滚脚本指向的版本。
+给已配置好 VLESS Reality 服务端的用户。支持单出口或两跳链路，默认国内域名和中国 IP 直连，其他流量经 EXIT。只接管主网 br-lan 的 IPv4 TCP/UDP。无需把自己的节点参数提交到 GitHub。
 
-## 连接与无线参数
+**状态：实验版，未在空白路由器实装。** [原环境配置与验收记录](docs/reference.md) 来自另一套已部署环境。公开版重写了脚本，不能沿用原环境的验收结论。没有内置节点、二进制、地理数据库或 Wi-Fi 密码。
 
-| 参数 | 2.4 GHz | 5 GHz |
-|---|---|---|
-| SSID | Example-WiFi | Example-WiFi-5G |
-| 无线设备 | MT7993_1_1 | MT7993_1_2 |
-| 接口 | ra0 | rai0 |
-| 模式 | AP · EHT40 | AP · EHT80 |
-| 信道 | auto | auto |
-| 加密 | WPA2-AES · psk2+ccmp | WPA2/WPA3 · sae-mixed |
-| 管理帧保护 | 可选 · ieee80211w=1 | 可选 · ieee80211w=1 |
-| 客户端隔离 | 关闭 | 关闭 |
-| 网络 | lan / br-lan | lan / br-lan |
+## 1 · 准备
 
-访客、IoT 和 MLO 均关闭。透明代理仅接管 br-lan。路由器重启时，终端可能转连其他网络，请检查自动加入设置。
+- 目标为 OpenWrt **fw3 / iptables**，路由器需有 br-lan、dnsmasq、procd、ip、netstat、ip6tables、TPROXY、addrtype 和策略路由支持。fw4/nftables、其他透明代理共存及 GL 插件占用 5453 的环境暂不支持。
+- 预装可信来源的 `/usr/bin/mihomo`、`/usr/bin/lua`、LuaSocket。准备兼容的 `geoip.dat` 和 `geosite.dat`，核对来源与校验值。确认存储空间足够容纳两份数据库。
+- 通过 GitHub 的 **Use this template** 创建副本或下载 ZIP。将解压后的文件夹放到路由器私有目录，进入该目录，放入两个数据库文件。先准备有线管理和离机备份。请勿在仅靠当前 Wi-Fi 远程管理时切换网络。
+- 确认标记位 0x4000、策略路由优先级 99、表 199 可用。检查反向路径过滤、VPN、硬件加速和流量卸载是否影响透明代理。请勿在已运行原版的路由器上叠加安装。
 
-## 网络路径
+## 2 · 填写节点
 
-- 主网 TCP/UDP 经 TPROXY 7893 交给 Mihomo。规则模式下国内域名或国内 IP 直连，其他流量默认走 PROXY。
-- PROXY 只有 EXIT。实际连接顺序为设备 → 路由器 → RELAY → EXIT → 目标。EXIT 设置 `dialer-proxy: RELAY`。更换中转改 RELAY，更换最终节点改 EXIT。固定节点不保证供应商永不换 IP。
-- DNS 由 dnsmasq 53 → 本机 Lua dnsrelay 5453 → Mihomo UDP 1053 处理。客户端可使用 TCP 和 UDP。旧版 dnsproxy 已退出这条链路。
-- IPv6 内核关闭。LAN、Guest、IoT 到 WAN 的直接转发禁用。独立防火墙阻止未经接管的跨接口转发。预期节点故障时国外断网，Mihomo 整体停止时公网断网。
-
-## 恢复与维护
-
-1. 用有线 LAN 准备管理通道，先保存故障现场配置。仅能通过 Wi-Fi 管理时避免重载防火墙或重启。
-2. 确认机型、固件、Mihomo、Lua 和 LuaSocket 兼容，核对最终备份目录。跨固件版本不要直接覆盖整套配置。
-3. 对照下表恢复相关文件，核对权限、启动项及防火墙加载顺序。保持 Mihomo 目录 0700、配置文件 0600。先确认管理通道和自动回滚可用。
-4. 依次验证 Wi-Fi、管理地址、DNS、国内外访问和出口。故障与恢复测试安排在维护窗口。
-
-| 功能 | 路由器文件 |
-|---|---|
-| 无线、网络、DHCP、防火墙 | `/etc/config/wireless`、`network`、`dhcp`、`firewall`（同目录） |
-| 独立阻断与透明代理 | `/etc/firewall.guard`、`/etc/firewall.user`、`/etc/mihomo/tproxy.sh` |
-| 节点、规则及启动 | `/etc/mihomo/config.yaml`、`/etc/init.d/mihomo` |
-| DNS 转发 | `/usr/share/dnsrelay/dnsrelay.lua`、`/etc/init.d/dnsrelay` |
-| IPv6 | `/etc/sysctl.d/99-disable-ipv6.conf`、`/etc/config/glipv6` |
-
-## 第三轮验收记录
-
-此前 72 组 DNS 查询符合预期，512 字节截断后可通过 TCP 取得完整答案。在 Mac 上将 ROUTER 设为实际网关地址后，可复查普通查询与大响应回退。
+在路由器上执行，已有配置时不要覆盖。
 
 ```sh
-dig @"${ROUTER:?请先设置网关地址}" claude.ai A +tcp
-dig @"${ROUTER:?请先设置网关地址}" google.com TXT +bufsize=512
-dig @"${ROUTER:?请先设置网关地址}" org DNSKEY +noedns
+umask 077
+test -e config.yaml || cp config.example.yaml config.yaml
+vi config.yaml
 ```
 
-大响应若出现截断，应自动重试并最终返回 NOERROR。完整恢复、启动瞬间及单节点故障未在本轮复测。
+| 使用方式 | 修改 config.yaml |
+|---|---|
+| 一台 VPS | 删除整个 RELAY 节点和 EXIT 下的 `dialer-proxy: RELAY`，只填 EXIT |
+| 两台 VPS | 保留两个节点，分别填参数。顺序为客户端 → RELAY → EXIT |
+| 其他协议 | 按服务端替换整个节点块，保留逻辑名称和对应的链式关系。确认 UDP 支持 |
+
+把所有 REPLACE_ 占位符换成自己的服务器 IPv4、UUID、SNI、Reality **公钥**和 short-id。两处 443 也要按实际端口修改。不要填服务器私钥。模板假设 TCP + Vision，服务端必须匹配。普通裸 VPS 需要先配置服务端。
+
+```sh
+sh install.sh check
+sh install.sh install
+```
+
+默认只检查依赖、端口、部分路由冲突并调用 Mihomo 校验配置。install 只复制文件，不自动切换网络。检查通过不代表节点可用。不要把实际参数写入示例文件或强制添加被忽略的文件。
+
+## 3 · 接入网络（有线维护窗口）
+
+1. 先保存完整系统备份到可信离线介质，确认有本机恢复路径。确认 UCI 无待提交改动。以下命令在路由器上执行一次，保存原始配置。
+   ```sh
+   (set -e; umask 077; mkdir /root/mtwifi-before
+   for f in firewall dhcp network; do cp "/etc/config/$f" /root/mtwifi-before/; done)
+   ```
+   备份出错立即停止。另行记录厂商界面和内核设置。
+2. 在管理界面保留 LAN 到路由器的管理和 DNS 输入，关闭 LAN、Guest、IoT 到 WAN 的直接转发、软件和硬件流量卸载。关闭 WAN6、RA、DHCPv6 和 IPv6 公网转发。保持 Guest、IoT 关闭。此时客户端公网可能中断。
+3. 将保护脚本注册为最后一个 fw3 include，然后启动。每步检查结果，出错请停止并按下节恢复。
+   ```sh
+   uci set firewall.mtwifi=include
+   uci set firewall.mtwifi.path=/etc/mtwifi/guard
+   uci set firewall.mtwifi.reload=1
+   uci commit firewall
+   /etc/init.d/firewall reload
+   /etc/init.d/mtwifi start
+   netstat -ln | grep -E ':(1053|5453|7893) '
+   ```
+4. 确认只有一个主 dnsmasq 实例，且没有第三方 DNS 插件改写配置。以下命令会替换原有上游，包括自定义域名转发。有特殊需求请手工合并，检查没有额外备用上游。
+   ```sh
+   uci set 'dhcp.@dnsmasq[0].noresolv=1'
+   uci -q delete 'dhcp.@dnsmasq[0].server'
+   uci add_list 'dhcp.@dnsmasq[0].server=127.0.0.1#5453'
+   uci commit dhcp
+   /etc/init.d/dnsmasq restart
+   ```
+5. 从 LAN 客户端按下节验收，通过后才执行 `/etc/init.d/mtwifi enable`。重启后再次核对服务和规则顺序。
+
+## 4 · 验收
+
+- 路由器检查 `iptables -S FORWARD`、`ip6tables -S FORWARD`、`iptables -t mangle -S MTWIFI` 和 `ip rule`。网桥 DROP 应在相关放行规则前。确认管理后台仍可访问。
+- 客户端设置 ROUTER 为实际网关，再执行以下查询。小缓冲遇到截断时应自动经 TCP 返回完整结果。
+  ```sh
+  dig @"${ROUTER:?请先设置网关}" example.org A +tcp
+  dig @"$ROUTER" google.com TXT +bufsize=512
+  dig @"$ROUTER" org DNSKEY +noedns
+  dig @1.1.1.1 example.org A
+  ```
+- 检查内外网站、UDP、出口和 IPv6。分别测试节点中断、停止服务、重载和重启，持续观察是否意外直连。预期节点故障时代理流量失败，停止服务后主网公网转发被阻断。恢复后重新验证。
+- 本机 Lua 转发为每种协议单进程串行处理，适合低负载。上游只用 UDP，无法保证所有大响应成功。53 重定向不控制所有加密 DNS。路由器自身流量、其他 Wi-Fi 和蜂窝网络不在保护范围。地理分类可能有误。
+
+## 5 · 更换节点或卸载
+
+换节点前私下备份 `/etc/mtwifi/config.yaml`。编辑后先运行 `/usr/bin/mihomo -t -d /etc/mtwifi -f /etc/mtwifi/config.yaml`，通过后再执行 `/etc/init.d/mtwifi restart` 并复测。
+
+卸载会恢复原有联网策略，可能重新允许公网直连。先断开需要保护的终端。在有线管理下执行。仅当备份后没有其他需保留的网络改动时才整份恢复，否则手工合并。
+
+```sh
+(set -e
+for f in firewall dhcp network; do test -s "/root/mtwifi-before/$f"; done
+/etc/init.d/mtwifi stop
+for f in firewall dhcp network; do cp "/root/mtwifi-before/$f" /etc/config/; done
+sh uninstall.sh archive)
+```
+
+确认归档成功后恢复原有厂商及内核设置，在维护窗口重启以清除运行时规则。归档和备份含敏感信息，请加密保管。
+
+## 许可
+
+[MIT](LICENSE)。第三方软件和数据遵循各自许可。

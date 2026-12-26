@@ -1,0 +1,14 @@
+*
+!.gitignore
+!README.md
+!LICENSE
+!docs/
+!docs/reference.md
+!files/
+!files/guard
+!files/service
+!files/relay.lua
+!files/tproxy.sh
+!install.sh
+!uninstall.sh
+!config.example.yaml
